@@ -24,7 +24,14 @@ The official Bestway Smart Hub app is the only first-party way to control these 
 
 ## Compatibility
 
-Verified on the **2022 Bestway Airjet** (controller model `S100201`, Gizwits product key `fbc861733103419b9c2a09c71584cfe5`). Should work on other Bestway tubs that expose the Gizwits LAN protocol on TCP 12416 — many of the Airjet/Hydrojet line do — but the datapoint layout in `data/datapoint.json` is specific to this product key. Different firmware may have different byte offsets.
+Supports two controller versions:
+
+| Controller                        | Product key                           | Additional writable attributes                                                                |
+|-----------------------------------|---------------------------------------|-----------------------------------------------------------------------------------------------|
+| 2022 Bestway Airjet (S100201)     | `fbc861733103419b9c2a09c71584cfe5`    | Filter and bubble reservation and duration timers, earth-test switch                          |
+| Airjet_V01                        | `d3ac9226d983470284b5d133cf4fd6b4`    | None. Filter and bubble runtime counters are distinct from reservation and duration timers.   |
+
+It selects the Gizwits LAN layout on TCP 12416 from the status payload size.
 
 The tub itself must be paired to your WiFi already (see **Pairing** below).
 

@@ -156,6 +156,11 @@ func (c *Client) Read(ctx context.Context) (*Status, error) {
 	}
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
+	return c.readLocked(ctx)
+}
+
+// readLocked waits for a status snapshot while the caller holds opMu.
+func (c *Client) readLocked(ctx context.Context) (*Status, error) {
 	// drain any pushed-but-not-consumed status frames first to get the freshest read
 	for {
 		select {
@@ -185,15 +190,21 @@ sent:
 	}
 }
 
-// Write applies one or more attribute updates. `current` is the last known
-// state used to fill un-flagged attrs (defensive). It may be nil; the client
-// will then send zeros for un-flagged attrs which may or may not be honored.
+// Write applies one or more attribute updates. current is the last known
+// state of this device. If omitted, read it to determine the datapoint layout.
 func (c *Client) Write(ctx context.Context, updates map[string]any, current *Status) error {
 	if !c.LoggedIn() {
 		return errors.New("not logged in")
 	}
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
+	if current == nil {
+		var err error
+		current, err = c.readLocked(ctx)
+		if err != nil {
+			return fmt.Errorf("read status before write: %w", err)
+		}
+	}
 	p0, err := EncodeControl(updates, current)
 	if err != nil {
 		return err

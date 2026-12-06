@@ -191,7 +191,6 @@ func (s *Scheduler) applyOn(ctx context.Context, sc Schedule) bool {
 		"heat_power": 1, "filter_power": 1,
 		// Clear the device's one-shot timers so they don't fight the scheduler.
 		"heat_appm_min": 0, "heat_timer_min": 0,
-		"filter_appm_min": 0, "filter_timer_min": 0,
 	})
 }
 
@@ -216,6 +215,11 @@ func (s *Scheduler) apply(ctx context.Context, sc Schedule, edge string, updates
 	if err != nil {
 		s.log.Warn("schedule pre-read failed", "id", sc.ID, "edge", edge, "err", err)
 		return false
+	}
+	// Clear filter timers when the schedule starts only on models that expose them.
+	if edge == "start" && cur.SupportsFilterTimers() {
+		updates["filter_appm_min"] = 0
+		updates["filter_timer_min"] = 0
 	}
 	if err := s.tub.Write(ctx, updates, cur); err != nil {
 		s.log.Warn("schedule write failed", "id", sc.ID, "edge", edge, "err", err)

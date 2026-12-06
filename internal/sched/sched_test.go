@@ -56,18 +56,27 @@ func TestInDailyWindow(t *testing.T) {
 }
 
 type fakeTub struct {
+	status   *tub.Status
 	writes   []map[string]any
 	failNext bool // when true, the next Write fails (and resets)
 }
 
 func (f *fakeTub) Connect(context.Context) error { return nil }
 func (f *fakeTub) Read(context.Context) (*tub.Status, error) {
-	return &tub.Status{}, nil
+	if f.status != nil {
+		return f.status, nil
+	}
+	payload := make([]byte, 18)
+	payload[0] = 3
+	return tub.ParseStatus(payload)
 }
-func (f *fakeTub) Write(_ context.Context, updates map[string]any, _ *tub.Status) error {
+func (f *fakeTub) Write(_ context.Context, updates map[string]any, current *tub.Status) error {
 	if f.failNext {
 		f.failNext = false
 		return errContext
+	}
+	if _, err := tub.EncodeControl(updates, current); err != nil {
+		return err
 	}
 	f.writes = append(f.writes, updates)
 	return nil
@@ -100,6 +109,9 @@ func TestTickTransitions(t *testing.T) {
 	if ft.writes[0]["heat_power"] != 1 || ft.writes[0]["filter_power"] != 1 {
 		t.Errorf("start write should turn heat+filter on, got %v", ft.writes[0])
 	}
+	if ft.writes[0]["filter_appm_min"] != 0 || ft.writes[0]["filter_timer_min"] != 0 {
+		t.Errorf("start should clear legacy filter timers, got %v", ft.writes[0])
+	}
 
 	// Still inside: no duplicate write.
 	s.tick(context.Background(), at(11, 30))
@@ -114,6 +126,38 @@ func TestTickTransitions(t *testing.T) {
 	}
 	if ft.writes[1]["heat_power"] != 0 || ft.writes[1]["filter_power"] != 1 {
 		t.Errorf("heat-mode stop should be heat off, filter on, got %v", ft.writes[1])
+	}
+}
+
+func TestAirjetV01Schedule(t *testing.T) {
+	// Provide an idle Airjet_V01 status and use the real control encoder
+	// for both transitions so unsupported datapoints fail the test.
+	payload := make([]byte, 46)
+	payload[0] = 3
+	status, err := tub.ParseStatus(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft := &fakeTub{status: status}
+	s := New(filepath.Join(t.TempDir(), "schedules.json"), ft, nil)
+	if _, err := s.Replace([]Schedule{
+		{Enabled: true, Start: "10:00", Stop: "12:00", Mode: ModeAll},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.tick(context.Background(), at(10, 0))
+	s.tick(context.Background(), at(12, 0))
+	if len(ft.writes) != 2 {
+		t.Fatalf("expected start and stop commands, got %v", ft.writes)
+	}
+	start, stop := ft.writes[0], ft.writes[1]
+	if start["heat_power"] != 1 || start["filter_power"] != 1 ||
+		start["heat_appm_min"] != 0 || start["heat_timer_min"] != 0 {
+		t.Errorf("start should turn on heat and filter and clear heat timers, got %v", start)
+	}
+	if stop["heat_power"] != 0 || stop["filter_power"] != 0 {
+		t.Errorf("stop should turn off heat and filter, got %v", stop)
 	}
 }
 

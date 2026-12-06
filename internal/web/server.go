@@ -330,6 +330,10 @@ func (s *Server) handleSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Tub.Write(ctx, updates, before); err != nil {
+		if errors.Is(err, tub.ErrUnsupportedAttribute) {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, err)
 		return
 	}
