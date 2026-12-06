@@ -1,7 +1,7 @@
 package tub
 
 import (
-	"encoding/binary"
+	"bytes"
 	"fmt"
 )
 
@@ -26,56 +26,41 @@ type Status struct {
 	TempNow        uint8    `json:"temp_now"`
 	HeatTempReach  bool     `json:"heat_temp_reach"`
 	Errors         []string `json:"errors"`
+
+	layout   *datapointLayout
+	writable []byte // Owned copy of the writable datapoints, in wire order.
 }
 
-var errorBits = [...]string{
-	"E01_flow_switch_stuck",
-	"E02_no_water_flow",
-	"E03_water_under_4c",
-	"E04_water_over_50c",
-	"E05_temp_sensor_fault",
-	"END_sleep_mode",
-	"GCF_ground_fault",
-	"E08_temp_switch_failure",
+// SupportsFilterTimers reports whether the controller has writable filter
+// reservation and duration timers.
+func (s *Status) SupportsFilterTimers() bool {
+	if s.layout == nil {
+		return false
+	}
+	_, ok := s.layout.fields["filter_timer_min"]
+	return ok
 }
 
 // ParseStatus decodes a cmd 0x0091 p0 payload into a Status.
 // p0[0] is 0x03 (response to read) or 0x04 (auto-pushed state-change report).
-// Both carry the same 17-byte payload layout starting at p0[1].
+// Both carry product-specific datapoints starting at p0[1].
 func ParseStatus(p0 []byte) (*Status, error) {
-	if len(p0) < 18 {
+	if len(p0) == 0 {
 		return nil, fmt.Errorf("status payload too short: %d bytes", len(p0))
 	}
 	if p0[0] != 0x03 && p0[0] != 0x04 {
 		return nil, fmt.Errorf("expected status magic 0x03/0x04, got 0x%02x", p0[0])
 	}
 	d := p0[1:]
-	b0 := d[0]
-
-	s := &Status{
-		Power:          b0&0x01 != 0,
-		HeatPower:      b0&0x02 != 0,
-		FilterPower:    b0&0x04 != 0,
-		WavePower:      b0&0x08 != 0,
-		Locked:         b0&0x10 != 0,
-		Earth:          b0&0x20 != 0,
-		TempSet:        d[1],
-		HeatAppmMin:    binary.BigEndian.Uint16(d[2:4]),
-		HeatTimerMin:   binary.BigEndian.Uint16(d[4:6]),
-		FilterAppmMin:  binary.BigEndian.Uint16(d[6:8]),
-		FilterTimerMin: binary.BigEndian.Uint16(d[8:10]),
-		WaveAppmMin:    binary.BigEndian.Uint16(d[10:12]),
-		WaveTimerMin:   binary.BigEndian.Uint16(d[12:14]),
-		TempNow:        d[14],
-		HeatTempReach:  d[15]&0x01 != 0,
-		Errors:         decodeErrors(d[16]),
+	for _, layout := range []*datapointLayout{&s100201, &airjetV01} {
+		if len(d) == layout.statusSize {
+			status := layout.decode(d)
+			status.layout = layout
+			status.writable = bytes.Clone(d[:layout.writableSize])
+			return status, nil
+		}
 	}
-	if b0&0x40 != 0 {
-		s.TempSetUnit, s.TempUnit = 1, "C"
-	} else {
-		s.TempSetUnit, s.TempUnit = 0, "F"
-	}
-	return s, nil
+	return nil, fmt.Errorf("unsupported status payload length: %d bytes", len(p0))
 }
 
 // Map renders the status as the attribute map the HTTP API and CLI compare
@@ -106,14 +91,4 @@ func (s *Status) Map() map[string]any {
 		"heat_temp_reach": s.HeatTempReach,
 		"errors":          s.Errors,
 	}
-}
-
-func decodeErrors(b byte) []string {
-	out := []string{}
-	for i, name := range errorBits {
-		if b&(1<<i) != 0 {
-			out = append(out, name)
-		}
-	}
-	return out
 }
